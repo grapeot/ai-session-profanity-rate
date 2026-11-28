@@ -25,13 +25,19 @@ def record(item_id: str, text: str, family: str = "GPT") -> MessageRecord:
     )
 
 
-def test_cache_is_hmac_and_profile_versioned(tmp_path: Path) -> None:
+def test_cache_is_hmac_and_contract_versioned_profile_agnostic(tmp_path: Path) -> None:
     cache = LabelCache(tmp_path / "cache.sqlite3", tmp_path / "secret")
-    key = cache.key("private text", "profile-a", CONTRACT)
+    key = cache.key("private text", CONTRACT)
     assert "private" not in key
     cache.put_many([(key, 1, "profile-a")])
     assert cache.get(key) == 1
-    assert cache.get(cache.key("private text", "profile-b", CONTRACT)) is None
+    # Profile changes no longer invalidate labels: the count stays and the
+    # stored profile column just reflects the latest labeling pass.
+    assert cache.get(key) == 1
+    # Contract changes still invalidate: the rubric/prompt version stays in the key.
+    assert cache.get(cache.key("private text", "other-contract")) is None
+    other = cache.key("private text 2", CONTRACT)
+    assert cache.get(other) is None
     cache.close()
 
 

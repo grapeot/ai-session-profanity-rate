@@ -33,8 +33,8 @@ class LabelCache:
         self.conn.commit()
         os.chmod(db_path, 0o600)
 
-    def key(self, text: str, profile: str, contract: str) -> str:
-        payload = f"{contract}\0{profile}\0{text}".encode()
+    def key(self, text: str, contract: str) -> str:
+        payload = f"{contract}\0{text}".encode()
         return hmac.new(self.secret, payload, hashlib.sha256).hexdigest()
 
     def get(self, cache_key: str) -> int | None:
