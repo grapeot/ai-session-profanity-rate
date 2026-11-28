@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 from pathlib import Path
 
@@ -38,6 +40,25 @@ def test_cache_is_hmac_and_contract_versioned_profile_agnostic(tmp_path: Path) -
     assert cache.get(cache.key("private text", "other-contract")) is None
     other = cache.key("private text 2", CONTRACT)
     assert cache.get(other) is None
+    cache.close()
+
+
+def test_cache_keys_cannot_collide_across_key_format_versions(tmp_path: Path) -> None:
+    # Regression for the legacy-format overlap: a message whose text is
+    # "<legacy profile>\0<other text>" must never resolve to a legacy row
+    # computed as HMAC(contract, profile, other_text).
+    cache = LabelCache(tmp_path / "cache.sqlite3", tmp_path / "secret")
+    legacy_profile = "ollama-cloud-glm-5.3-flash-profanity-v1"
+    legacy_text = "another private message"
+    legacy_key = hmac.new(
+        cache.secret,
+        f"{CONTRACT}\0{legacy_profile}\0{legacy_text}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    cache.put_many([(legacy_key, 7, legacy_profile)])
+    adversarial_text = f"{legacy_profile}\0{legacy_text}"
+    assert cache.get(cache.key(adversarial_text, CONTRACT)) is None
+    assert cache.get(legacy_key) == 7
     cache.close()
 
 

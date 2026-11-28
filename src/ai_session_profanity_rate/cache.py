@@ -8,6 +8,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+KEY_FORMAT_VERSION = "v2"
+
 
 class LabelCache:
     def __init__(self, db_path: Path, secret_path: Path) -> None:
@@ -34,7 +36,7 @@ class LabelCache:
         os.chmod(db_path, 0o600)
 
     def key(self, text: str, contract: str) -> str:
-        payload = f"{contract}\0{text}".encode()
+        payload = f"{KEY_FORMAT_VERSION}\0{contract}\0{text}".encode()
         return hmac.new(self.secret, payload, hashlib.sha256).hexdigest()
 
     def get(self, cache_key: str) -> int | None:
