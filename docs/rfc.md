@@ -20,7 +20,7 @@ CLI 不直接调用 provider API，因为 sub-agent runtime、凭证和数据保
 
 ## Cache
 
-Cache key 是本机随机 secret 上的 HMAC-SHA256，输入包括 exact text、extractor version、definition version、prompt version、response schema 和 classifier profile。batch 大小、日期窗口和图表映射不影响分类 cache。SQLite 只存 key、粗口词元数和版本，不存原文。
+Cache key 是本机随机 secret 上的 HMAC-SHA256，输入包括 key-format version、exact text、extractor version、definition version、prompt version 和 response schema（classifier profile 不是 key 的一部分；profile 只作为 provenance 存列，切换 profile 复用既有 label，最新标注经 upsert 覆盖）。batch 大小、日期窗口和图表映射不影响分类 cache。SQLite 只存 key、粗口词元数和版本，不存原文。
 
 ## 隐私边界
 

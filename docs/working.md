@@ -2,6 +2,10 @@
 
 ## Changelog
 
+### 2026-11-28
+
+- Made the label cache profile-agnostic: `LabelCache.key` now HMACs `KEY_FORMAT_VERSION + contract + text` (the classifier profile is no longer part of the cache key), so switching the classifier model/profile reuses existing labels instead of re-labeling the whole rolling window. The key-format version prefix keeps the new key domain disjoint from legacy rows. The `profile` column stays as provenance for the latest labeling pass, and `put_many` upsert semantics mean the most recent run's label wins per text. Rationale: the operator does not care which model produced historical labels; per-text counts follow the latest pass, and cross-profile reruns now create zero batches. `results.json`'s `classifier_profile` records the requested profile of that run, while any `cache_hit: true` row may have been labeled under a different profile; use `--refresh` when labels must come from the requested profile. Existing rows keyed under the old formula cannot be re-derived (the cache never stores text) and simply remain unreachable. Contract/rubric versions remain in the key, so prompt-definition changes still invalidate everything. Tests: `test_cache_is_hmac_and_contract_versioned_profile_agnostic` replaces the old cross-profile isolation assertion, and `test_cache_keys_cannot_collide_across_key_format_versions` pins the legacy/new key separation.
+
 ### 2026-10-24
 
 - Added opt-in `--skip-oversized-items` for `prepare` and the matching `skip_oversized` knob in `prepare_run`. The 2026-10-24 weekly window contains a single ~2.1 MB pasted user message that cannot fit any reasonable batch; the previous hard failure is still the default, and the flag records each excluded key (item id, HMAC cache key, byte size, no text) in the manifest, excludes those rows from `results.json` records and summary denominators, and discloses them per row (including rows that share the skipped cache key) in `results.json` under `excluded.oversized`, plus `excluded_oversized_message_count` in `summary.json`.

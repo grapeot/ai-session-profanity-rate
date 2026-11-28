@@ -62,7 +62,7 @@ def prepare_run(
     message_cache_miss_count = 0
     cache_hits = 0
     for record in sorted(records, key=lambda item: (item.timestamp, item.item_id)):
-        cache_key = cache.key(record.text, profile, CONTRACT)
+        cache_key = cache.key(record.text, CONTRACT)
         profanity_count = None if refresh else cache.get(cache_key)
         row = record.private_dict()
         row["cache_key"] = cache_key
