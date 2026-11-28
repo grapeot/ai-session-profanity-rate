@@ -33,9 +33,8 @@ def test_cache_is_hmac_and_contract_versioned_profile_agnostic(tmp_path: Path) -
     assert "private" not in key
     cache.put_many([(key, 1, "profile-a")])
     assert cache.get(key) == 1
-    # Profile changes no longer invalidate labels: the count stays and the
-    # stored profile column just reflects the latest labeling pass.
-    assert cache.get(key) == 1
+    # Profile changes no longer invalidate labels: the stored profile column
+    # just reflects the latest labeling pass.
     # Contract changes still invalidate: the rubric/prompt version stays in the key.
     assert cache.get(cache.key("private text", "other-contract")) is None
     other = cache.key("private text 2", CONTRACT)
