@@ -378,21 +378,45 @@ def extract_archive(archive_dir: Path, start: datetime, end: datetime, tz: ZoneI
                 raise ValueError("invalid turn_models values in archive")
             turn_models = [value.strip() if isinstance(value, str) else None for value in parsed_turn_models]
 
-        headings: list[tuple[int, str, time | None, date]] = []
-        previous_time: time | None = None
+        raw_headings: list[tuple[int, str, time | None]] = []
+        unfenced_headings: list[tuple[int, str, time | None]] = []
+        fence_marker: tuple[str, int] | None = None
         for index, line in enumerate(lines[frontmatter_end + 1 :], start=frontmatter_end + 1):
+            fence_match = re.match(r"^\s*(`{3,}|~{3,})", line)
+            if fence_match:
+                marker = fence_match.group(1)
+                if fence_marker is None:
+                    fence_marker = (marker[0], len(marker))
+                elif (
+                    marker[0] == fence_marker[0]
+                    and len(marker) >= fence_marker[1]
+                    and not line[fence_match.end() :].strip()
+                ):
+                    fence_marker = None
+                continue
             match = ARCHIVE_HEADING_RE.fullmatch(line)
             if not match:
                 continue
             turn_time = time(int(match.group(2)), int(match.group(3))) if match.group(2) else None
+            heading = (index, match.group(1), turn_time)
+            raw_headings.append(heading)
+            if fence_marker is None:
+                unfenced_headings.append(heading)
+
+        selected_headings = raw_headings
+        if turn_models is not None and len(turn_models) == len(unfenced_headings):
+            selected_headings = unfenced_headings
+        if turn_models is not None and len(turn_models) != len(selected_headings):
+            raise ValueError("turn_models length mismatch in archive")
+
+        headings: list[tuple[int, str, time | None, date]] = []
+        previous_time: time | None = None
+        for index, role, turn_time in selected_headings:
             if turn_time is not None and previous_time is not None and turn_time < previous_time:
                 current_date += timedelta(days=1)
             if turn_time is not None:
                 previous_time = turn_time
-            headings.append((index, match.group(1), turn_time, current_date))
-
-        if turn_models is not None and len(turn_models) != len(headings):
-            raise ValueError("turn_models length mismatch in archive")
+            headings.append((index, role, turn_time, current_date))
 
         for turn_index, (line_index, role, turn_time, turn_date) in enumerate(headings):
             if role != "User":
@@ -421,6 +445,26 @@ def extract_archive(archive_dir: Path, start: datetime, end: datetime, tz: ZoneI
     for record in output:
         existing = unique.get(record.item_id)
         if existing is not None and existing != record:
+            same_message = (
+                existing.timestamp,
+                existing.local_date,
+                existing.source,
+                existing.session_id,
+                existing.source_message_id,
+                existing.text,
+            ) == (
+                record.timestamp,
+                record.local_date,
+                record.source,
+                record.session_id,
+                record.source_message_id,
+                record.text,
+            )
+            if same_message and existing.model_attribution == "archive_unavailable":
+                unique[record.item_id] = record
+                continue
+            if same_message and record.model_attribution == "archive_unavailable":
+                continue
             raise ValueError("conflicting archive records for duplicate item_id")
         unique.setdefault(record.item_id, record)
     return list(unique.values())
