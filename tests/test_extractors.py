@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -429,3 +430,56 @@ reply
         extract_archive(tmp_path / "archive", START, END, TZ)
 
     assert "session-conflict" not in str(exc_info.value)
+
+
+def _write_archive_session(path: Path, session_id: str, title: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"""---
+source: opencode
+session_id: "{session_id}"
+title: "{title}"
+date: "2026-07-20"
+message_count: 2
+---
+# {title}
+
+## User [09:00]
+
+synthetic message
+
+## Assistant [09:01]
+
+reply
+""",
+        encoding="utf-8",
+    )
+
+
+def test_extract_archive_skips_subagent_and_excluded_title_sessions(tmp_path: Path) -> None:
+    root = tmp_path / "archive" / "opencode"
+    _write_archive_session(root / "human.md", "session-human", "Synthetic human session")
+    _write_archive_session(root / "child.md", "session-child", "Synthetic shard 01 (@example_worker subagent)")
+    _write_archive_session(root / "pipeline.md", "session-pipeline", "nightly_pipeline synthetic room")
+    counts: dict[str, int] = {}
+
+    records = extract_archive(
+        tmp_path / "archive",
+        START,
+        END,
+        TZ,
+        exclude_title_patterns=[re.compile(r"^nightly_pipeline ")],
+        exclusion_counts=counts,
+    )
+
+    assert [record.session_id for record in records] == ["session-human"]
+    assert counts == {"subagent_sessions": 1, "title_pattern_sessions": 1}
+
+
+def test_extract_archive_keeps_titles_that_only_mention_subagents(tmp_path: Path) -> None:
+    root = tmp_path / "archive" / "opencode"
+    _write_archive_session(root / "human.md", "session-human", "Discuss subagent routing")
+
+    records = extract_archive(tmp_path / "archive", START, END, TZ)
+
+    assert [record.session_id for record in records] == ["session-human"]

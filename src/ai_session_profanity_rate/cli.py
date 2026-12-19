@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -81,6 +82,13 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("--antigravity-dir", type=Path, default=Path.home() / ".gemini" / "antigravity-ide" / "brain")
     prepare.add_argument("--archive-dir", type=Path, default=Path.home() / ".local" / "share" / "ai-session-export")
     prepare.add_argument(
+        "--archive-exclude-title-regex",
+        action="append",
+        default=[],
+        metavar="REGEX",
+        help="skip archive sessions whose title matches REGEX (repeatable); sub-agent sessions are always skipped",
+    )
+    prepare.add_argument(
         "--assume-source-model",
         action="append",
         default=[],
@@ -111,6 +119,7 @@ def command_prepare(args: argparse.Namespace, cache: LabelCache) -> int:
     records = []
     source_counts: dict[str, int] = {}
     source_status: dict[str, str] = {}
+    archive_exclusions: dict[str, int] = {}
 
     def add(source: str, values: list) -> None:
         source_counts[source] = len(values)
@@ -132,7 +141,21 @@ def command_prepare(args: argparse.Namespace, cache: LabelCache) -> int:
         add("antigravity", extract_antigravity(args.antigravity_dir.expanduser(), start, as_of, tz))
     if "archive" in sources:
         source_status["archive"] = "available" if args.archive_dir.expanduser().is_dir() else "missing"
-        add("archive", extract_archive(args.archive_dir.expanduser(), start, as_of, tz))
+        try:
+            title_patterns = [re.compile(value) for value in args.archive_exclude_title_regex]
+        except re.error as exc:
+            raise ValueError(f"invalid --archive-exclude-title-regex: {exc}") from exc
+        add(
+            "archive",
+            extract_archive(
+                args.archive_dir.expanduser(),
+                start,
+                as_of,
+                tz,
+                exclude_title_patterns=title_patterns,
+                exclusion_counts=archive_exclusions,
+            ),
+        )
     unknown = sources - {"opencode", "claude_code", "codex", "antigravity", "archive"}
     if unknown:
         raise ValueError(f"unsupported sources: {', '.join(sorted(unknown))}")
@@ -163,6 +186,10 @@ def command_prepare(args: argparse.Namespace, cache: LabelCache) -> int:
             "source_counts": source_counts,
             "source_status": source_status,
             "model_assumptions": model_assumptions,
+            "archive_exclusions": {
+                **archive_exclusions,
+                "title_pattern_count": len(args.archive_exclude_title_regex),
+            },
         },
     )
     display_run_dir = str(run_dir).replace(str(Path.home()), "~", 1)
@@ -176,6 +203,7 @@ def command_prepare(args: argparse.Namespace, cache: LabelCache) -> int:
                 "batch_count": manifest["batch_count"],
                 "oversized_skipped_count": manifest["oversized_skipped_count"],
                 "source_status": manifest["source_status"],
+                "archive_exclusions": manifest.get("archive_exclusions"),
             },
             indent=2,
         )

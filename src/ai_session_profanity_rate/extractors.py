@@ -6,7 +6,7 @@ import sqlite3
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 from zoneinfo import ZoneInfo
 
 from .models import MessageRecord
@@ -332,13 +332,34 @@ def _frontmatter_value(lines: list[str], key: str) -> str | None:
     return None
 
 
-def extract_archive(archive_dir: Path, start: datetime, end: datetime, tz: ZoneInfo) -> list[MessageRecord]:
+ARCHIVE_SUBAGENT_TITLE_RE = re.compile(r"\(@[^()]*\bsubagent\)\s*$")
+
+
+def extract_archive(
+    archive_dir: Path,
+    start: datetime,
+    end: datetime,
+    tz: ZoneInfo,
+    *,
+    exclude_title_patterns: Sequence[re.Pattern[str]] = (),
+    exclusion_counts: dict[str, int] | None = None,
+) -> list[MessageRecord]:
     """Read the stable Markdown contract produced by AI Session Export.
 
     The archive stores local HH:MM values rather than full per-turn timestamps,
     so callers must pass the timezone used on the exporting machine. A decrease
     in turn time advances the inferred date for sessions crossing midnight.
+
+    Sub-agent sessions (exported titles ending in ``(@agent subagent)``) are
+    skipped: their "user" turns are prompts written by a parent agent, matching
+    the ``parent_id IS NULL`` rule of the direct OpenCode extractor. Sessions
+    whose title matches any ``exclude_title_patterns`` entry are skipped too, so
+    callers can drop automated pipelines without publishing their names.
+    ``exclusion_counts`` receives per-reason skipped-session counts.
     """
+    counts = exclusion_counts if exclusion_counts is not None else {}
+    counts.setdefault("subagent_sessions", 0)
+    counts.setdefault("title_pattern_sessions", 0)
     if not archive_dir.is_dir():
         return []
     output: list[MessageRecord] = []
@@ -361,6 +382,17 @@ def extract_archive(archive_dir: Path, start: datetime, end: datetime, tz: ZoneI
         try:
             current_date = date.fromisoformat(session_date_text)
         except ValueError:
+            continue
+        title = _frontmatter_value(frontmatter, "title") or ""
+        exclusion = None
+        if ARCHIVE_SUBAGENT_TITLE_RE.search(title):
+            exclusion = "subagent_sessions"
+        elif any(pattern.search(title) for pattern in exclude_title_patterns):
+            exclusion = "title_pattern_sessions"
+        if exclusion is not None:
+            # Count only sessions dated inside the window so the manifest reflects this run.
+            if start.astimezone(tz).date() <= current_date <= end.astimezone(tz).date():
+                counts[exclusion] += 1
             continue
 
         turn_models: list[str | None] | None = None
