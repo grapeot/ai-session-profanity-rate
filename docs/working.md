@@ -2,6 +2,10 @@
 
 ## Changelog
 
+### 2026-12-26
+
+- Fixed the `prepare` batch packer to budget the exact encoded request size instead of a compact-JSON estimate plus fixed slack. Batching measured per-item bytes with `json.dumps` (no indent) against `RUBRIC + 2000` overhead, but requests are written with `indent=2`, so a window with many small items packed near the 512 KB cap overflowed on the final encoding (`encoded request exceeds batch-max-bytes`; no single item was oversized, so `--skip-oversized-items` could not help). Packing now tracks the real `indent=2` encoded size via a shared `_build_request`/`_encoded_request_bytes` helper that the write loop reuses, reserving the empty-request skeleton plus one comma per item; the write-time check remains as a safety net. Cache keys, response validation, and the oversized-item path are unchanged. Tests: `test_many_small_items_split_instead_of_overflowing_encoded_request`.
+
 ### 2026-12-18
 
 - `extract_archive` now skips sub-agent sessions (exported titles ending in `(@agent subagent)`), matching the `parent_id IS NULL` rule already used by the direct OpenCode extractor: their "user" turns are prompts written by a parent agent, not by the operator. New repeatable `prepare --archive-exclude-title-regex` skips archive sessions by title so automated pipelines can be dropped without naming them in this public repo. Per-reason skipped-session counts (sessions dated inside the window) go to the manifest under `archive_exclusions`, alongside the number of patterns supplied. Rationale: an automated transcription pipeline's sessions grew one weekly window from about 1.7k to 56k messages, which both diluted the rate and pushed the run past its submit timeout. Tests: `test_extract_archive_skips_subagent_and_excluded_title_sessions`, `test_extract_archive_keeps_titles_that_only_mention_subagents`.
