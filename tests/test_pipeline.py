@@ -203,6 +203,28 @@ def test_prepare_rejects_existing_run_and_oversized_item(tmp_path: Path) -> None
     cache.close()
 
 
+def test_many_small_items_split_instead_of_overflowing_encoded_request(tmp_path: Path) -> None:
+    cache = LabelCache(tmp_path / "cache" / "labels.sqlite3", tmp_path / "cache" / "secret")
+    run = tmp_path / "run"
+    item_ids = [f"item-{index:04d}" for index in range(500)]
+    manifest = prepare_run(
+        [record(item_id, f"text {item_id}") for item_id in item_ids],
+        run,
+        cache,
+        profile="profile",
+        batch_size=1000,
+        batch_max_bytes=10000,
+        refresh=False,
+        metadata={},
+    )
+    paths = sorted((run / "requests").glob("batch-*.json"))
+    assert len(paths) == manifest["batch_count"] > 1
+    assert all(path.stat().st_size <= 10000 for path in paths)
+    packed = [item["item_id"] for path in paths for item in json.loads(path.read_text())["items"]]
+    assert packed == item_ids
+    cache.close()
+
+
 def test_prepare_and_ingest_with_skip_oversized_items(tmp_path: Path) -> None:
     cache = LabelCache(tmp_path / "cache" / "labels.sqlite3", tmp_path / "cache" / "secret")
     run = tmp_path / "run"

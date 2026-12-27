@@ -24,6 +24,27 @@ count 是大于等于 0 的整数。每个独立的粗俗/污言秽语 lexical u
 只返回 request 指定的 JSON schema，不复述原文、不解释、不增加字段。"""
 
 
+def _build_request(batch_id: str, item_views: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "schema_version": "classification-request.v1",
+        "batch_id": batch_id,
+        "definition_version": DEFINITION_VERSION,
+        "prompt_version": PROMPT_VERSION,
+        "rubric": RUBRIC,
+        "response_schema": {
+            "schema_version": RESPONSE_VERSION,
+            "batch_id": batch_id,
+            "definition_version": DEFINITION_VERSION,
+            "results": [{"item_id": "copy from request", "count": "integer >= 0"}],
+        },
+        "items": item_views,
+    }
+
+
+def _encoded_request_bytes(batch_id: str, item_views: list[dict[str, Any]]) -> int:
+    return len((json.dumps(_build_request(batch_id, item_views), ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
+
 def secure_write(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     path.write_text(content, encoding="utf-8")
@@ -77,41 +98,37 @@ def prepare_run(
 
     batches: list[list[dict[str, Any]]] = []
     current: list[dict[str, Any]] = []
-    current_bytes = 0
+    # Track the exact encoded request size (indent=2 rendering) so packed
+    # batches never exceed batch-max-bytes; a compact-json estimate plus a
+    # fixed slack undercounted indentation overhead for large batches.
+    fixed_request_bytes = _encoded_request_bytes("batch-0000", [])
+    current_bytes = fixed_request_bytes
     request_overhead = len(RUBRIC.encode("utf-8")) + 2_000
     skipped_oversized: list[dict[str, Any]] = []
     for item in misses_by_key.values():
-        item_bytes = len(json.dumps({"item_id": item["item_id"], "text": item["text"]}, ensure_ascii=False).encode("utf-8"))
+        item_view = {"item_id": item["item_id"], "text": item["text"]}
+        item_bytes = len(json.dumps(item_view, ensure_ascii=False).encode("utf-8"))
         if item_bytes + request_overhead > batch_max_bytes:
             if not skip_oversized:
                 raise ValueError(f"item exceeds batch-max-bytes: {item['item_id']}")
             skipped_oversized.append({"item_id": item["item_id"], "cache_key": item["cache_key"], "bytes": item_bytes})
             continue
-        if current and (len(current) >= batch_size or current_bytes + item_bytes + request_overhead > batch_max_bytes):
+        item_encoded_bytes = _encoded_request_bytes("batch-0000", [item_view]) - fixed_request_bytes + 1
+        if current and (len(current) >= batch_size or current_bytes + item_encoded_bytes > batch_max_bytes):
             batches.append(current)
             current = []
-            current_bytes = 0
+            current_bytes = fixed_request_bytes
         current.append(item)
-        current_bytes += item_bytes
+        current_bytes += item_encoded_bytes
     if current:
         batches.append(current)
 
     for index, batch in enumerate(batches, start=1):
         batch_id = f"batch-{index:04d}"
-        request = {
-            "schema_version": "classification-request.v1",
-            "batch_id": batch_id,
-            "definition_version": DEFINITION_VERSION,
-            "prompt_version": PROMPT_VERSION,
-            "rubric": RUBRIC,
-            "response_schema": {
-                "schema_version": RESPONSE_VERSION,
-                "batch_id": batch_id,
-                "definition_version": DEFINITION_VERSION,
-                "results": [{"item_id": "copy from request", "count": "integer >= 0"}],
-            },
-            "items": [{"item_id": item["item_id"], "text": item["text"]} for item in batch],
-        }
+        request = _build_request(
+            batch_id,
+            [{"item_id": item["item_id"], "text": item["text"]} for item in batch],
+        )
         encoded_request = json.dumps(request, ensure_ascii=False, indent=2) + "\n"
         if len(encoded_request.encode("utf-8")) > batch_max_bytes:
             raise ValueError(f"encoded request exceeds batch-max-bytes: {batch_id}")
